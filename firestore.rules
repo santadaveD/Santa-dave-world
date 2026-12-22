@@ -1,0 +1,36 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function limitPath() { return /databases/$(database)/documents/limits/$(request.auth.uid); }
+
+    match /wishes/{id} {
+      allow read: if resource.data.status == 'approved';
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['name','message','category','status','reactionCount','createdAt'])
+        && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 40
+        && request.resource.data.message is string && request.resource.data.message.size() >= 3 && request.resource.data.message.size() <= 500
+        && request.resource.data.category in ['Love','Family','Career','Education','Money','Health','Faith','Personal growth','General']
+        && request.resource.data.status == 'pending'
+        && request.resource.data.reactionCount == 0
+        && request.resource.data.createdAt == request.time
+        && getAfter(limitPath()).data.at == request.time;
+      allow update: if request.auth != null && resource.data.status == 'approved'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactionCount'])
+        && request.resource.data.reactionCount == resource.data.reactionCount + 1
+        && !exists(/databases/$(database)/documents/wishes/$(id)/reactions/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/wishes/$(id)/reactions/$(request.auth.uid));
+
+      match /reactions/{uid} {
+        allow create: if request.auth.uid == uid
+          && getAfter(/databases/$(database)/documents/wishes/$(id)).data.reactionCount
+             == get(/databases/$(database)/documents/wishes/$(id)).data.reactionCount + 1;
+      }
+    }
+
+    match /limits/{uid} {
+      allow create: if request.auth.uid == uid && request.resource.data.at == request.time;
+      allow update: if request.auth.uid == uid && request.resource.data.at == request.time
+        && resource.data.at < request.time - duration.value(60, 's');
+    }
+  }
+}
